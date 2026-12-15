@@ -1,0 +1,57 @@
+import java.io.*;
+import java.security.KeyStore;
+import javax.net.ssl.*;
+
+public class SSLTCPServer {
+
+    private int port;
+    private String keystorePath;
+    private String password;
+    private int nextClientId = 0;
+
+    public SSLTCPServer(int port, String keystorePath, String password) {
+        this.port = port;
+        this.keystorePath = keystorePath;
+        this.password = password;
+    }
+
+    private SSLContext createSSLContext(String keystorePath, String password) throws Exception {
+        KeyStore ks = KeyStore.getInstance("PKCS12");
+        try (FileInputStream fis = new FileInputStream(keystorePath)) {
+            ks.load(fis, password.toCharArray());
+        }
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance("SunX509");
+        kmf.init(ks, password.toCharArray());
+        SSLContext context = SSLContext.getInstance("TLS");
+        context.init(kmf.getKeyManagers(), null, null); // no TrustManager: server side
+        return context;
+    }
+
+    public void launch() throws Exception {
+        SSLServerSocketFactory f = createSSLContext(keystorePath, password).getServerSocketFactory();
+        SSLServerSocket serverSocket = (SSLServerSocket) f.createServerSocket(port);
+        System.out.println("SSL server started on port " + port);
+
+        while (true) {
+            SSLSocket client = (SSLSocket) serverSocket.accept();
+            int clientId = ++nextClientId;
+            new Thread(() -> handleClient(client, clientId)).start();
+        }
+    }
+
+    private void handleClient(SSLSocket client, int clientId) {
+        try {
+            client.startHandshake();
+            System.out.println("Protocol: " + client.getSession().getProtocol());
+            System.out.println("Cipher suite: " + client.getSession().getCipherSuite());
+            new ClientHandler(client, clientId).run();
+        } catch (IOException e) {
+            System.out.println("Client error: " + e.getMessage());
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        SSLTCPServer server = new SSLTCPServer(8443, "server.p12", "password123");
+        server.launch();
+    }
+}
